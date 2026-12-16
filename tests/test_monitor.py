@@ -358,5 +358,41 @@ class SshTest(MonitorTestBase):
         self.assertEqual((res.stdout, res.stderr), ("", ""))
 
 
+class OutboundTest(MonitorTestBase):
+    def fake_ss(self, lines):
+        fakebin = self.tmp / "fakebin"
+        fakebin.mkdir(exist_ok=True)
+        output = self.tmp / "ss-output"
+        output.write_text("\n".join(lines) + "\n")
+        ss = fakebin / "ss"
+        ss.write_text(f'#!/bin/sh\ncat "{output}"\n')
+        ss.chmod(0o755)
+        return {"PATH": f"{fakebin}:{os.environ['PATH']}"}
+
+    def test_loopback_and_private_mining_ports_are_not_alerts(self):
+        # adb -> Android emulator is 127.0.0.1:5555; a LAN peer is not a pool either.
+        env = self.fake_ss([
+            'ESTAB 0 0 127.0.0.1:48857 127.0.0.1:5555 users:(("adb",pid=1,fd=4))',
+            'ESTAB 0 0 127.0.0.1:5555 127.0.0.1:48857 users:(("qemu-system-x86",pid=2,fd=9))',
+            'ESTAB 0 0 [::1]:40000 [::1]:5555 users:(("adb",pid=1,fd=5))',
+            'ESTAB 0 0 192.168.1.20:50000 192.168.1.10:3333 users:(("miner",pid=3,fd=6))',
+        ])
+        res = self.run_monitor(checks="check_outbound", extra_env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.telegram_texts(), [])
+
+    def test_public_mining_pool_is_alerted_with_peer_address(self):
+        env = self.fake_ss([
+            'ESTAB 0 0 127.0.0.1:48857 127.0.0.1:5555 users:(("adb",pid=1,fd=4))',
+            'ESTAB 0 0 89.117.54.91:50000 203.0.113.10:3333 users:(("xmrig",pid=2,fd=5))',
+        ])
+        res = self.run_monitor(checks="check_outbound", extra_env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        texts = self.telegram_texts()
+        self.assertEqual(len(texts), 1)
+        self.assertIn("203.0.113.10:3333", texts[0])
+        self.assertNotIn("127.0.0.1:5555", texts[0])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -596,8 +596,21 @@ check_users_and_keys() {
 check_outbound() {
     local suspicious
     # Common mining pool ports: 3333, 4444, 5555, 8888, 9999, 14444, 45560
-    # Also detect stratum+tcp connections and known mining domains
-    suspicious=$(ss -tnp 2>/dev/null | awk '$1 == "ESTAB" {print $0}' | grep -E ':(3333|4444|5555|8888|9999|14444|45560|14433|13333) ' || true)
+    # Only the peer (remote) port counts, and the peer must be a public address:
+    # a loopback/private peer is local traffic (e.g. adb -> Android emulator on
+    # 127.0.0.1:5555), not a mining pool.
+    suspicious=$(ss -tnp 2>/dev/null | awk '
+        $1 == "ESTAB" {
+            peer = $5
+            port = peer; sub(/.*:/, "", port)
+            if (port !~ /^(3333|4444|5555|8888|9999|14444|45560|14433|13333)$/) next
+            ip = peer; sub(/:[0-9]+$/, "", ip); gsub(/^\[|\]$/, "", ip)
+            if (ip == "::1" || ip ~ /^127\./ || ip ~ /^10\./ || ip ~ /^192\.168\./ \
+                || ip ~ /^172\.(1[6-9]|2[0-9]|3[01])\./ || ip ~ /^169\.254\./ \
+                || ip ~ /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./ \
+                || ip ~ /^(fe80:|fc|fd)/) next
+            print
+        }' || true)
     if [[ -n "$suspicious" ]]; then
         local details
         details=$(echo "$suspicious" | awk '{print $5}' | head -5 | tr '\n' ', ' | sed 's/,$//')
