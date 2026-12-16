@@ -295,12 +295,13 @@ if [[ "${1:-}" == "--ssh-login" ]]; then
     fi
     # Mark this connection as notified. Only called once an alert covering it was delivered.
     remember_conn() { [[ -n "$conn_id" ]] && echo "$conn_id" >> "$conns_file"; return 0; }
-    if [[ -f "$last_file" ]]; then
-        read -r last_ip last_epoch < "$last_file"
-        if [[ "${last_ip:-}" == "$ssh_ip" && $((now_epoch - ${last_epoch:-0})) -lt 600 ]]; then
-            remember_conn
-            exit 0
-        fi
+    # Per-IP alert window: one "ip epoch" line per IP. A single shared line let two
+    # clients reconnecting in turns (phone + another device) reset each other's window.
+    window=600
+    last_epoch=$(awk -v ip="$ssh_ip" '$1 == ip {e = $2} END {print e}' "$last_file" 2>/dev/null || true)
+    if [[ "$last_epoch" =~ ^[0-9]+$ ]] && (( now_epoch - last_epoch < window )); then
+        remember_conn
+        exit 0
     fi
     ssh_method="" ssh_key="" monitor_pid=""
     # The root sshd monitor (parent of the connection's sshd) is the process that logs
@@ -332,7 +333,10 @@ if [[ "${1:-}" == "--ssh-login" ]]; then
     where="IP conocida"; $ip_known || where="IP nueva"
     if notify "$level" "HORNET — Acceso SSH" "${ssh_user} desde ${ssh_ip} (${where}) · ${how} · $(date '+%H:%M')
 Servidor: ${HOSTNAME}"; then
-        echo "$ssh_ip $now_epoch" > "$last_file"
+        # Rewrite keeping only other IPs still inside their window, so the file stays small.
+        { awk -v ip="$ssh_ip" -v now="$now_epoch" -v w="$window" \
+              '$1 != ip && $2 ~ /^[0-9]+$/ && now - $2 < w' "$last_file" 2>/dev/null || true
+          echo "$ssh_ip $now_epoch"; } > "$last_file.tmp" && mv "$last_file.tmp" "$last_file"
         remember_conn
         $ip_known || echo "$ssh_ip" >> "$known_file"
     fi

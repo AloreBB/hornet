@@ -236,6 +236,26 @@ class SshTest(MonitorTestBase):
         self.ssh_login(port="5001", conn_id=second)
         self.assertEqual(len(self.telegram_texts()), 2)
 
+    def test_alternating_ips_keep_their_own_window(self):
+        # Two clients reconnecting in turns (phone + another device) used to reset each
+        # other's 10-minute window, so every reconnection alerted again.
+        for port in (5000, 5001):
+            self.journal("publickey", self.USER, "191.95.52.193", port)
+        self.journal("publickey", self.USER, "127.0.0.1", 6000)
+        self.ssh_login(ip="191.95.52.193", port="5000")
+        self.ssh_login(ip="127.0.0.1", port="6000")
+        self.ssh_login(ip="191.95.52.193", port="5001")
+        self.assertEqual(len(self.telegram_texts()), 2)
+        ips = [line.split()[0] for line in (self.app / "ssh-last-notified").read_text().splitlines()]
+        self.assertCountEqual(ips, ["191.95.52.193", "127.0.0.1"])
+
+    def test_expired_ip_windows_are_pruned(self):
+        (self.app / "ssh-last-notified").write_text("45.1.2.3 1000\n")
+        self.journal("publickey", self.USER, "191.95.52.193", 5000)
+        self.ssh_login()
+        lines = (self.app / "ssh-last-notified").read_text().splitlines()
+        self.assertEqual([line.split()[0] for line in lines], ["191.95.52.193"])
+
     def test_closed_connection_is_forgotten(self):
         # Same ip:port and even a recycled PID must alert again once the old connection closed.
         self.journal("publickey", self.USER, "191.95.52.193", 5000)
