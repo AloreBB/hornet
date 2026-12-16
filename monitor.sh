@@ -564,19 +564,38 @@ check_users_and_keys() {
         fi
     done <<< "$current_users"
 
-    # Check authorized_keys changes
+    # Check authorized_keys against the baseline. Entries are "file:SHA256:<fp>",
+    # one per trusted key, or the legacy "file:<count>" (only notices growth).
+    # Issue ids carry the fingerprint/count so every new key alerts again.
     [[ -z "${BASELINE_SSH_KEYS:-}" ]] && return
-    local entry file expected_count current_count
+    local entry file rest current_count fp comment fp_files=""
     for entry in $BASELINE_SSH_KEYS; do
         file="${entry%%:*}"
-        expected_count="${entry##*:}"
-        if [[ -f "$file" ]]; then
-            current_count=$(wc -l < "$file")
-            if [[ "$current_count" -gt "$expected_count" ]]; then
-                ALERTS="${ALERTS}⚔️ SSH KEYS INYECTADAS — ${file} tenía ${expected_count} keys, ahora tiene ${current_count}. Alguien añadió acceso SSH. Revisa el archivo.\n\n"
-                CURRENT_ISSUES="${CURRENT_ISSUES}ssh_keys_${file}|"
-            fi
+        rest="${entry#*:}"
+        if [[ ! "$rest" =~ ^[0-9]+$ ]]; then
+            [[ " $fp_files " == *" $file "* ]] || fp_files="${fp_files} ${file}"
+            continue
         fi
+        [[ -f "$file" ]] || continue
+        current_count=$(wc -l < "$file")
+        if (( current_count > rest )); then
+            ALERTS="${ALERTS}⚔️ SSH KEYS INYECTADAS — ${file} tenía ${rest} keys, ahora tiene ${current_count}. Alguien añadió acceso SSH. Revisa el archivo.\n\n"
+            CURRENT_ISSUES="${CURRENT_ISSUES}ssh_keys_${file}_${current_count}|"
+        fi
+    done
+    for file in $fp_files; do
+        [[ -f "$file" ]] || continue
+        # ssh-keygen skips lines it cannot parse (sshd rejects them too) and
+        # exits non-zero when the file holds no key at all.
+        while read -r _ fp comment; do
+            [[ -z "$fp" || " $BASELINE_SSH_KEYS " == *" ${file}:${fp} "* ]] && continue
+            # The comment is attacker-controlled text: keep it short and plain.
+            comment="${comment% (*)}"
+            comment="${comment//[^[:alnum:] ._@:+=-]/}"
+            comment="${comment:0:80}"
+            ALERTS="${ALERTS}⚔️ SSH KEY NO AUTORIZADA — ${file}: \"${comment}\" (${fp}) no está en la línea base. Si no la agregaste tú, es una backdoor: bórrala. Si es tuya, añade \"${file}:${fp}\" a baseline.ssh_keys.\n\n"
+            CURRENT_ISSUES="${CURRENT_ISSUES}ssh_keys_${file}_${fp}|"
+        done < <(ssh-keygen -lf "$file" 2>/dev/null || true)
     done
     # Check for new authorized_keys files
     local new_keys

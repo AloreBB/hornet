@@ -394,5 +394,120 @@ class OutboundTest(MonitorTestBase):
         self.assertNotIn("127.0.0.1:5555", texts[0])
 
 
+class SshKeysBaselineTest(MonitorTestBase):
+    def setUp(self):
+        super().setUp()
+        self.keys_file = self.tmp / "authorized_keys_under_test"
+        self.key_dir = self.tmp / "keys"
+        self.key_dir.mkdir()
+
+    def new_key(self, comment):
+        """Generate a real ed25519 key; return (authorized_keys line, SHA256 fingerprint)."""
+        path = self.key_dir / comment
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(path)], check=True)
+        pub = Path(f"{path}.pub")
+        fp = subprocess.run(["ssh-keygen", "-lf", str(pub)], capture_output=True, text=True, check=True).stdout.split()[1]
+        return pub.read_text().strip(), fp
+
+    def set_ssh_baseline(self, *entries):
+        config = json.loads((self.app / "config.json").read_text())
+        config["baseline"]["ssh_keys"] = list(entries)
+        (self.app / "config.json").write_text(json.dumps(config))
+
+    def write_keys(self, *lines):
+        self.keys_file.write_text("".join(f"{line}\n" for line in lines))
+
+    def trust(self, fp):
+        return f"{self.keys_file}:{fp}"
+
+    def key_alerts(self):
+        return [t for t in self.telegram_texts() if str(self.keys_file) in t]
+
+    def scan(self):
+        res = self.run_monitor(checks="check_users_and_keys")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn("syntax error", res.stderr)
+        return res
+
+    def test_trusted_keys_do_not_alert(self):
+        key_a, fp_a = self.new_key("key-a")
+        key_b, fp_b = self.new_key("key-b")
+        self.set_ssh_baseline(self.trust(fp_a), self.trust(fp_b))
+        self.write_keys(key_a, key_b)
+        self.scan()
+        self.assertEqual(self.key_alerts(), [])
+
+    def test_untrusted_key_alerts_with_its_comment_and_fingerprint(self):
+        key_a, fp_a = self.new_key("key-a")
+        key_b, fp_b = self.new_key("intruder-b")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a, key_b)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("intruder-b", alerts[0])
+        self.assertIn(fp_b, alerts[0])
+        self.assertNotIn(fp_a, alerts[0])
+
+    def test_swapped_key_with_same_count_alerts(self):
+        key_a, fp_a = self.new_key("key-a")
+        _, fp_b = self.new_key("key-b")
+        key_c, fp_c = self.new_key("intruder-c")
+        self.set_ssh_baseline(self.trust(fp_a), self.trust(fp_b))
+        self.write_keys(key_a, key_c)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn(fp_c, alerts[0])
+
+    def test_each_new_untrusted_key_alerts_again(self):
+        key_a, fp_a = self.new_key("key-a")
+        key_b, _ = self.new_key("intruder-b")
+        key_c, fp_c = self.new_key("intruder-c")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a, key_b)
+        self.scan()
+        self.scan()
+        self.assertEqual(len(self.key_alerts()), 1)
+        self.write_keys(key_a, key_b, key_c)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 2)
+        self.assertIn(fp_c, alerts[1])
+
+    def test_key_with_options_is_checked(self):
+        key_a, fp_a = self.new_key("key-a")
+        key_b, fp_b = self.new_key("intruder-b")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a, f'from="203.0.113.5",no-pty {key_b}')
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn(fp_b, alerts[0])
+
+    def test_empty_keys_file_does_not_alert(self):
+        _, fp_a = self.new_key("key-a")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys()
+        res = self.scan()
+        self.assertEqual(self.key_alerts(), [])
+        self.assertNotIn("not a public key file", res.stderr)
+
+    def test_legacy_count_baseline_alerts_again_when_count_grows(self):
+        key_a, _ = self.new_key("key-a")
+        key_b, _ = self.new_key("key-b")
+        key_c, _ = self.new_key("key-c")
+        self.set_ssh_baseline(f"{self.keys_file}:1")
+        self.write_keys(key_a, key_b)
+        self.scan()
+        self.scan()
+        self.assertEqual(len(self.key_alerts()), 1)
+        self.write_keys(key_a, key_b, key_c)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 2)
+        self.assertIn("ahora tiene 3", alerts[1])
+
+
 if __name__ == "__main__":
     unittest.main()

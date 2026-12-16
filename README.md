@@ -159,7 +159,7 @@ hornet uninstall
   "healthcheck_url": "",
   "baseline": {
     "users": ["root:/bin/bash", "miusuario:/bin/bash"],
-    "ssh_keys": ["/home/miusuario/.ssh/authorized_keys:1"],
+    "ssh_keys": ["/home/miusuario/.ssh/authorized_keys:SHA256:AbC123..."],
     "crontabs": ["miusuario:HASH_MD5"]
   },
   "whitelist": {
@@ -178,13 +178,19 @@ Define el estado **conocido y legítimo** de tu servidor. Si algo cambia respect
 | Campo | Qué monitorea |
 |-------|--------------|
 | `users` | Usuarios con shell de login (`user:shell`). Alerta si aparece uno nuevo. |
-| `ssh_keys` | Número de claves en `authorized_keys` (`archivo:cantidad`). Alerta si se agregan claves. |
+| `ssh_keys` | Claves de confianza en `authorized_keys`, una entrada por clave (`archivo:SHA256:huella`). Alerta por cada clave que no esté en la lista, aunque se haya cambiado una por otra. El formato viejo `archivo:cantidad` sigue funcionando, pero solo nota si crece el número de líneas. |
 | `crontabs` | Hash MD5 del crontab de cada usuario. Alerta si alguien lo modifica. |
 
 Para obtener el hash de tu crontab actual:
 
 ```bash
 crontab -l | md5sum | cut -d' ' -f1
+```
+
+Para generar las entradas de `ssh_keys` con las claves que tienes hoy (revisa antes que todas sean tuyas):
+
+```bash
+f=~/.ssh/authorized_keys; ssh-keygen -lf "$f" | awk -v f="$f" '{print "\"" f ":" $2 "\","}'
 ```
 
 ### `whitelist` — excepciones conocidas
