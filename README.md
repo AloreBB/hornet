@@ -178,7 +178,7 @@ Define el estado **conocido y legítimo** de tu servidor. Si algo cambia respect
 | Campo | Qué monitorea |
 |-------|--------------|
 | `users` | Usuarios con shell de login (`user:shell`). Alerta si aparece uno nuevo. |
-| `ssh_keys` | Claves de confianza en `authorized_keys`, una entrada por clave (`archivo:SHA256:huella`). Alerta por cada clave que no esté en la lista, aunque se haya cambiado una por otra. El formato viejo `archivo:cantidad` sigue funcionando, pero solo nota si crece el número de líneas. |
+| `ssh_keys` | Claves de confianza en `authorized_keys`, una entrada por clave (`archivo:SHA256:huella`). Alerta por cada clave que no esté en la lista, aunque se haya cambiado una por otra. Una key con opciones (`from=`, `command=`…) se confía junto con sus opciones (`archivo:SHA256:huella:opts-hash`): si alguien se las quita, alerta. Una línea que Hornet no logra leer también alerta. El formato viejo `archivo:cantidad` sigue funcionando, pero solo nota si crece el número de líneas. |
 | `crontabs` | Hash MD5 del crontab de cada usuario. Alerta si alguien lo modifica. |
 
 Para obtener el hash de tu crontab actual:
@@ -190,8 +190,10 @@ crontab -l | md5sum | cut -d' ' -f1
 Para generar las entradas de `ssh_keys` con las claves que tienes hoy (revisa antes que todas sean tuyas):
 
 ```bash
-f=~/.ssh/authorized_keys; ssh-keygen -lf "$f" | awk -v f="$f" '{print "\"" f ":" $2 "\","}'
+f=~/.ssh/authorized_keys; ssh-keygen -lf - < "$f" | awk -v f="$f" '{print "\"" f ":" $2 "\","}'
 ```
+
+Ese comando sirve para keys sin opciones. Para una key con opciones, Hornet alerta en el primer escaneo con la entrada exacta que debes añadir.
 
 ### `whitelist` — excepciones conocidas
 

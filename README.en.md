@@ -178,7 +178,7 @@ Defines what your server looks like when everything is normal. Hornet alerts on 
 | Field | What it monitors |
 |-------|-----------------|
 | `users` | Users with login shells (`user:shell`). Alerts if a new one appears. |
-| `ssh_keys` | Trusted keys in `authorized_keys`, one entry per key (`file:SHA256:fingerprint`). Alerts on every key not in the list, even when one key was swapped for another. The old `file:count` format still works, but only notices when the line count grows. |
+| `ssh_keys` | Trusted keys in `authorized_keys`, one entry per key (`file:SHA256:fingerprint`). Alerts on every key not in the list, even when one key was swapped for another. A key with options (`from=`, `command=`…) is trusted together with its options (`file:SHA256:fingerprint:opts-hash`): if someone strips them, it alerts. A line Hornet cannot read alerts too. The old `file:count` format still works, but only notices when the line count grows. |
 | `crontabs` | MD5 hash of each user's crontab. Alerts if someone modifies it. |
 
 Get the hash of your current crontab:
@@ -190,8 +190,10 @@ crontab -l | md5sum | cut -d' ' -f1
 Generate the `ssh_keys` entries from the keys you have today (check first that they are all yours):
 
 ```bash
-f=~/.ssh/authorized_keys; ssh-keygen -lf "$f" | awk -v f="$f" '{print "\"" f ":" $2 "\","}'
+f=~/.ssh/authorized_keys; ssh-keygen -lf - < "$f" | awk -v f="$f" '{print "\"" f ":" $2 "\","}'
 ```
+
+That command covers keys without options. For a key with options, the first scan alerts with the exact entry to add.
 
 ### `whitelist` — known-safe exceptions
 

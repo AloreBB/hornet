@@ -548,6 +548,63 @@ check_crontabs() {
     done
 }
 
+# Compare one authorized_keys file with the trusted entries of baseline.ssh_keys.
+# A key line without options is trusted as "file:SHA256:<fp>"; a line with options
+# as "file:SHA256:<fp>:opts-<hash of the line>", so dropping a from=/command=
+# restriction alerts too. Lines go to ssh-keygen one at a time on stdin: given a
+# path, it reads a file whose first line says "PRIVATE KEY" as a single private
+# key and skips every other key. A key line ssh-keygen cannot read alerts as
+# well (fail closed): sshd may still accept it, e.g. with extra spaces after the
+# options.
+check_authorized_keys_file() {
+    local file="$1" line lnum=0 fp comment token digest i max_listed=5
+    local -a unknown_fp=() unknown_comment=() unknown_token=() unreadable=()
+    if [[ ! -r "$file" ]]; then
+        ALERTS="${ALERTS}⚔️ SSH KEYS — ${file} existe pero no se puede leer: Hornet no puede revisar qué keys dan acceso. Revisa sus permisos y su contenido.\n\n"
+        CURRENT_ISSUES="${CURRENT_ISSUES}ssh_keys_${file}_unreadable|"
+        return
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        lnum=$((lnum + 1))
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+        fp="" comment=""
+        read -r _ fp comment < <(ssh-keygen -lf - <<< "$line" 2>/dev/null) || true
+        if [[ "$fp" != SHA256:* ]]; then
+            unreadable+=("$lnum")
+            continue
+        fi
+        token="$fp"
+        if [[ ! "$line" =~ ^[[:space:]]*(ssh-|ecdsa-|sk-) ]]; then
+            token="${fp}:opts-$(printf '%s' "$line" | sha256sum | cut -c1-16)"
+        fi
+        [[ " $BASELINE_SSH_KEYS " == *" ${file}:${token} "* ]] && continue
+        # The comment is attacker-controlled text: keep it short and plain.
+        comment="${comment% (*)}"
+        comment="${comment//[^[:alnum:] ._@:+=-]/}"
+        unknown_fp+=("$fp")
+        unknown_comment+=("${comment:0:80}")
+        unknown_token+=("$token")
+    done < "$file"
+    (( ${#unknown_fp[@]} + ${#unreadable[@]} == 0 )) && return
+
+    # List a few keys only: an attacker could add thousands to bury other alerts.
+    for ((i = 0; i < ${#unknown_fp[@]} && i < max_listed; i++)); do
+        ALERTS="${ALERTS}⚔️ SSH KEY NO AUTORIZADA — ${file}: \"${unknown_comment[i]}\" (${unknown_fp[i]}) no está en la línea base. Si no la agregaste tú, es una backdoor: bórrala. Si es tuya, añade \"${file}:${unknown_token[i]}\" a baseline.ssh_keys.\n\n"
+    done
+    if (( ${#unknown_fp[@]} > max_listed )); then
+        ALERTS="${ALERTS}⚔️ ... y $(( ${#unknown_fp[@]} - max_listed )) keys no autorizadas más en ${file}. Revisa el archivo completo.\n\n"
+    fi
+    if (( ${#unreadable[@]} > 0 )); then
+        local lines="${unreadable[*]:0:max_listed}"
+        lines="${lines// /, }"
+        (( ${#unreadable[@]} > max_listed )) && lines="${lines} y $(( ${#unreadable[@]} - max_listed )) más"
+        ALERTS="${ALERTS}⚔️ LÍNEA NO RECONOCIDA — ${file}, línea ${lines}: Hornet no puede leer la key, pero sshd podría aceptarla. Déjala en el formato estándar o bórrala.\n\n"
+    fi
+    digest=$(printf '%s\n' "${unknown_token[@]}" "lines ${unreadable[*]}" | sha256sum | cut -c1-16)
+    CURRENT_ISSUES="${CURRENT_ISSUES}ssh_keys_${file}_${digest}|"
+}
+
 # --- 10. New users or SSH keys (backdoor detection) ---
 check_users_and_keys() {
     [[ -z "${BASELINE_USERS:-}" ]] && return
@@ -564,11 +621,12 @@ check_users_and_keys() {
         fi
     done <<< "$current_users"
 
-    # Check authorized_keys against the baseline. Entries are "file:SHA256:<fp>",
-    # one per trusted key, or the legacy "file:<count>" (only notices growth).
-    # Issue ids carry the fingerprint/count so every new key alerts again.
+    # Check authorized_keys against the baseline. Entries name one trusted key
+    # each (see check_authorized_keys_file), or are the legacy "file:<count>",
+    # which only notices growth. Issue ids change with the set of unknown keys
+    # (or the count), so every new key alerts again.
     [[ -z "${BASELINE_SSH_KEYS:-}" ]] && return
-    local entry file rest current_count fp comment fp_files=""
+    local entry file rest current_count fp_files=""
     for entry in $BASELINE_SSH_KEYS; do
         file="${entry%%:*}"
         rest="${entry#*:}"
@@ -584,18 +642,7 @@ check_users_and_keys() {
         fi
     done
     for file in $fp_files; do
-        [[ -f "$file" ]] || continue
-        # ssh-keygen skips lines it cannot parse (sshd rejects them too) and
-        # exits non-zero when the file holds no key at all.
-        while read -r _ fp comment; do
-            [[ -z "$fp" || " $BASELINE_SSH_KEYS " == *" ${file}:${fp} "* ]] && continue
-            # The comment is attacker-controlled text: keep it short and plain.
-            comment="${comment% (*)}"
-            comment="${comment//[^[:alnum:] ._@:+=-]/}"
-            comment="${comment:0:80}"
-            ALERTS="${ALERTS}⚔️ SSH KEY NO AUTORIZADA — ${file}: \"${comment}\" (${fp}) no está en la línea base. Si no la agregaste tú, es una backdoor: bórrala. Si es tuya, añade \"${file}:${fp}\" a baseline.ssh_keys.\n\n"
-            CURRENT_ISSUES="${CURRENT_ISSUES}ssh_keys_${file}_${fp}|"
-        done < <(ssh-keygen -lf "$file" 2>/dev/null || true)
+        [[ -f "$file" ]] && check_authorized_keys_file "$file"
     done
     # Check for new authorized_keys files
     local new_keys

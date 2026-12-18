@@ -1,6 +1,7 @@
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -492,6 +493,84 @@ class SshKeysBaselineTest(MonitorTestBase):
         res = self.scan()
         self.assertEqual(self.key_alerts(), [])
         self.assertNotIn("not a public key file", res.stderr)
+
+    def suggested_entry(self, alert):
+        match = re.search(r'añade "([^"]+)"', alert)
+        self.assertIsNotNone(match, alert)
+        return match.group(1)
+
+    def test_private_key_marker_in_first_line_does_not_hide_later_keys(self):
+        # `ssh-keygen -lf FILE` treats a file whose first line mentions "PRIVATE KEY"
+        # as a private key and fingerprints only that first key.
+        key_a, fp_a = self.new_key("PRIVATE KEY")
+        key_b, fp_b = self.new_key("intruder-b")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a, key_b)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn(fp_b, alerts[0])
+
+    def test_line_sshd_accepts_but_keygen_cannot_read_alerts(self):
+        # sshd skips any run of spaces after the options; ssh-keygen does not.
+        key_a, fp_a = self.new_key("key-a")
+        key_b, _ = self.new_key("intruder-b")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a, f"no-pty  {key_b}")
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("NO RECONOCIDA", alerts[0])
+        self.assertIn("línea 2", alerts[0])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read a chmod 000 file")
+    def test_unreadable_keys_file_alerts(self):
+        key_a, fp_a = self.new_key("key-a")
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a)
+        self.keys_file.chmod(0)
+        self.addCleanup(self.keys_file.chmod, 0o600)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("no se puede leer", alerts[0])
+
+    def test_many_untrusted_keys_are_summarised_in_one_alert(self):
+        key_a, fp_a = self.new_key("key-a")
+        intruders = [self.new_key(f"intruder-{i}") for i in range(8)]
+        self.set_ssh_baseline(self.trust(fp_a))
+        self.write_keys(key_a, *(line for line, _ in intruders))
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        listed = [fp for _, fp in intruders if fp in alerts[0]]
+        self.assertEqual(len(listed), 5)
+        self.assertIn("y 3 keys no autorizadas más", alerts[0])
+
+    def options_trusted_scan(self, line):
+        """Trust `line` with the entry Hornet itself suggests for it."""
+        _, fp_other = self.new_key("other")
+        self.set_ssh_baseline(self.trust(fp_other))
+        self.write_keys(line)
+        self.scan()
+        entry = self.suggested_entry(self.key_alerts()[-1])
+        self.set_ssh_baseline(entry)
+        self.srv.requests.clear()
+        self.scan()
+
+    def test_key_trusted_with_its_options_does_not_alert(self):
+        key_a, _ = self.new_key("key-a")
+        self.options_trusted_scan(f'from="203.0.113.5",no-pty {key_a}')
+        self.assertEqual(self.key_alerts(), [])
+
+    def test_removing_options_from_a_trusted_key_alerts(self):
+        key_a, fp_a = self.new_key("key-a")
+        self.options_trusted_scan(f'from="203.0.113.5",no-pty {key_a}')
+        self.write_keys(key_a)
+        self.scan()
+        alerts = self.key_alerts()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn(fp_a, alerts[0])
 
     def test_legacy_count_baseline_alerts_again_when_count_grows(self):
         key_a, _ = self.new_key("key-a")
