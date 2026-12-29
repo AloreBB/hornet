@@ -1,0 +1,41 @@
+# Perfil de AppArmor de Hornet, pieza archivos. Solo lo usa hornet-archivos.service, con AppArmorProfile=.
+# Lee todo, usa solo sus dos capacidades, mira otros procesos sin tocarlos y escribe solo en su carpeta.
+# No tiene red, no ejecuta nada y solo puede cargar las bibliotecas del mv de ExecStartPost.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hornet-archivos flags=(attach_disconnected.path=/hornet-fuera-de-su-espacio) {
+  # Leer todo lo que tiene que mirar.
+  / r,
+  /** r,
+
+  # /dev/mqueue es la del servidor: listar su raíz y ver los datos de cada cola, sin abrir ninguna.
+  mqueue read type=posix "/",
+  mqueue getattr type=posix,
+
+  # Sus dos capacidades, ninguna otra.
+  capability dac_read_search,
+  capability sys_ptrace,
+
+  # Mirar otros procesos (exe, fd, stat, root) sin controlarlos: «read» no deja abrir /proc/PID/mem.
+  ptrace (read),
+
+  # systemd tiene que poder pararla.
+  signal (receive) peer=unconfined,
+
+  # recursos tiene que poder mirar este proceso mientras corre (exe, fd, conexiones), sin controlarlo.
+  ptrace (readby) peer=hornet-recursos,
+
+  # Escribir solo en su carpeta.
+  /var/lib/hornet/archivos/ r,
+  /var/lib/hornet/archivos/** rw,
+
+  # El mv de ExecStartPost corre con este mismo perfil: solo puede cargar estas bibliotecas.
+  /usr/bin/mv mr,
+  /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 mr,
+  /usr/lib/x86_64-linux-gnu/libc.so.6 mr,
+  /usr/lib/x86_64-linux-gnu/libselinux.so.1 mr,
+  /usr/lib/x86_64-linux-gnu/libacl.so.1* mr,
+  /usr/lib/x86_64-linux-gnu/libattr.so.1* mr,
+  /usr/lib/x86_64-linux-gnu/libpcre2-8.so.0* mr,
+}

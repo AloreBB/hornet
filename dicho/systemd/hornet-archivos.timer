@@ -1,0 +1,10 @@
+[Unit]
+Description=Hornet: revisar archivos cada día a las 4:30 de Bogotá
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 America/Bogota
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

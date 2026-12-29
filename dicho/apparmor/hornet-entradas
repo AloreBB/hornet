@@ -1,0 +1,33 @@
+# Perfil de AppArmor de Hornet, pieza entradas. Solo lo usa hornet-entradas.service, con AppArmorProfile=.
+# Lee todo, usa solo su capacidad, mira otros procesos de su mismo usuario sin tocarlos y escribe solo en su carpeta.
+# No tiene red, no ejecuta nada y solo puede cargar las bibliotecas del mv de ExecStartPost.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hornet-entradas {
+  # Leer todo lo que tiene que mirar.
+  / r,
+  /** r,
+
+  # Su única capacidad, ninguna otra.
+  capability dac_read_search,
+
+  # Mirar otros procesos (exe, fd, stat, root) sin controlarlos: «read» no deja abrir /proc/PID/mem.
+  ptrace (read),
+
+  # systemd tiene que poder pararla.
+  signal (receive) peer=unconfined,
+
+  # Escribir solo en su carpeta.
+  /var/lib/hornet/entradas/ r,
+  /var/lib/hornet/entradas/** rw,
+
+  # El mv de ExecStartPost corre con este mismo perfil: solo puede cargar estas bibliotecas.
+  /usr/bin/mv mr,
+  /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 mr,
+  /usr/lib/x86_64-linux-gnu/libc.so.6 mr,
+  /usr/lib/x86_64-linux-gnu/libselinux.so.1 mr,
+  /usr/lib/x86_64-linux-gnu/libacl.so.1* mr,
+  /usr/lib/x86_64-linux-gnu/libattr.so.1* mr,
+  /usr/lib/x86_64-linux-gnu/libpcre2-8.so.0* mr,
+}

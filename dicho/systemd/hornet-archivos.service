@@ -1,0 +1,42 @@
+[Unit]
+Description=Hornet: programas en carpetas temporales de los contenedores y archivos SUID
+
+[Service]
+Type=oneshot
+User=hornet
+ExecStart=/usr/local/lib/hornet/hornet-archivos /var/lib/hornet/archivos /var/lib/docker/containers /proc /
+ExecStartPost=-/usr/bin/mv -f /var/lib/hornet/archivos/estado-nuevo /var/lib/hornet/archivos/estado
+SuccessExitStatus=1
+StandardOutput=journal
+
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hornet/archivos
+ReadOnlyPaths=/dev/shm /dev/mqueue /run /run/user /home /root
+PrivateIPC=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@network-io @debug @mount @module @reboot @swap process_vm_readv process_vm_writev io_uring_setup io_uring_enter io_uring_register
+UMask=0077
+AppArmorProfile=hornet-archivos
+
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=50%
+TimeoutStartSec=1h
+MemoryMax=512M
