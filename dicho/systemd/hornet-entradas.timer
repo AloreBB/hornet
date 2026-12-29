@@ -1,0 +1,10 @@
+[Unit]
+Description=Hornet: revisar entradas cada 5 minutos
+
+[Timer]
+OnCalendar=*-*-* *:03/5:20
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

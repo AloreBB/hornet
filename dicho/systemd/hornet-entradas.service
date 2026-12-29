@@ -1,0 +1,39 @@
+[Unit]
+Description=Hornet: usuarios, llaves SSH, crontabs y accesos por SSH
+
+[Service]
+Type=oneshot
+User=hornet
+ExecStart=/usr/local/lib/hornet/hornet-entradas /var/lib/hornet/entradas /etc/passwd /home /root /var/spool/cron/crontabs /var/log/auth.log
+ExecStartPost=-/usr/bin/mv -f /var/lib/hornet/entradas/estado-nuevo /var/lib/hornet/entradas/estado
+SuccessExitStatus=1
+StandardOutput=journal
+
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hornet/entradas
+ReadOnlyPaths=/dev/shm /dev/mqueue /run /run/user /home /root
+PrivateIPC=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@network-io @debug @mount @module @reboot @swap process_vm_readv process_vm_writev io_uring_setup io_uring_enter io_uring_register
+UMask=0077
+AppArmorProfile=hornet-entradas
+
+TimeoutStartSec=30
+MemoryMax=64M

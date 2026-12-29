@@ -1,0 +1,39 @@
+[Unit]
+Description=Hornet: puertos abiertos, bases de datos expuestas, contenedores, fail2ban y Docker
+
+[Service]
+Type=oneshot
+User=hornet
+ExecStart=/usr/local/lib/hornet/hornet-servicios /var/lib/hornet/servicios /var/lib/docker/containers /proc /sys/fs/cgroup/system.slice
+ExecStartPost=-/usr/bin/mv -f /var/lib/hornet/servicios/estado-nuevo /var/lib/hornet/servicios/estado
+SuccessExitStatus=1
+StandardOutput=journal
+
+AmbientCapabilities=CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/hornet/servicios
+ReadOnlyPaths=/dev/shm /dev/mqueue /run /run/user /home /root
+PrivateIPC=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=none
+IPAddressDeny=any
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@network-io @debug @mount @module @reboot @swap process_vm_readv process_vm_writev io_uring_setup io_uring_enter io_uring_register
+UMask=0077
+AppArmorProfile=hornet-servicios
+
+TimeoutStartSec=30
+MemoryMax=64M
